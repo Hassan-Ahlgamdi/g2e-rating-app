@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Game2Earth: how similar is this place?</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --ink:#eef0f4; --mute:#9aa1ad; --line:#2a2f3a; --acc:#4f8cff;
+          --b0:#3a3f4b; --b1:#7a6a2a; --b2:#2f7a4a; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height:100dvh; display:flex; flex-direction:column; }
+  main { width:100%; max-width:760px; margin:0 auto; padding:12px 14px 0; flex:1; display:flex; flex-direction:column; }
+  h1 { font-size:1.35rem; margin:.4em 0 .3em; } h2 { font-size:1.1rem; margin:.6em 0 .3em; }
+  p { margin:.45em 0; } .mute { color:var(--mute); font-size:.9rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin:8px 0; }
+  input[type=text] { width:100%; font-size:1.05rem; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0c0e12; color:var(--ink); }
+  button { font:inherit; cursor:pointer; border:0; border-radius:12px; padding:13px 16px; background:var(--acc); color:#fff; font-weight:600; }
+  button.ghost { background:transparent; color:var(--mute); border:1px solid var(--line); font-weight:500; }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .top { display:flex; align-items:center; gap:10px; font-size:.85rem; color:var(--mute); margin-bottom:6px; }
+  .bar { flex:1; height:6px; background:var(--line); border-radius:3px; overflow:hidden; }
+  .bar > i { display:block; height:100%; background:var(--acc); width:0; transition:width .2s; }
+  .lbl { font-size:.75rem; letter-spacing:.06em; text-transform:uppercase; color:var(--mute); margin:4px 0 3px; }
+  .imgbox { background:#000; border-radius:10px; overflow:hidden; display:flex; justify-content:center; align-items:center; }
+  .imgbox img { display:block; max-width:100%; object-fit:contain; }
+  #qimg { max-height:31dvh; } #pimg { max-height:37dvh; }
+  .ask { text-align:center; font-weight:600; margin:8px 0 4px; }
+  .scale { position:sticky; bottom:0; background:linear-gradient(transparent, var(--bg) 18%); padding:10px 0 calc(10px + env(safe-area-inset-bottom)); }
+  .scale button { padding:12px 6px; line-height:1.15; }
+  .scale button b { display:block; font-size:1.35rem; }
+  .s0 { background:var(--b0); } .s1 { background:var(--b1); } .s2 { background:var(--b2); }
+  .scale button.prev { outline:3px solid #fff; }
+  .undo { background:none; color:var(--mute); padding:6px 4px; font-weight:500; font-size:.9rem; }
+  .ex { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:6px 0 2px; }
+  .ex img { width:100%; height:110px; object-fit:cover; border-radius:8px; background:#000; }
+  .tag { display:inline-block; padding:2px 8px; border-radius:6px; font-weight:700; margin-right:6px; }
+  .fb { border-left:4px solid var(--acc); }
+  .abrow { display:grid; grid-template-columns:repeat(3, 1fr); gap:4px; }
+  .abrow img { width:100%; height:16dvh; object-fit:cover; border-radius:6px; background:#000; }
+  #zoom { position:fixed; inset:0; background:rgba(0,0,0,.94); display:none; align-items:center; justify-content:center; z-index:9; }
+  #zoom img { max-width:100%; max-height:100%; }
+  .err { color:#ff8a8a; min-height:1.2em; font-size:.9rem; }
+  .net { position:fixed; top:6px; right:8px; font-size:.75rem; color:#ffcc66; display:none; }
+  kbd { background:#2a2f3a; border-radius:4px; padding:0 5px; font-size:.8rem; }
+</style>
+</head>
+<body>
+<div class="net" id="net">saving…</div>
+<main id="app"></main>
+<div id="zoom" onclick="this.style.display='none'"><img alt=""></div>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const app = $("#app");
+const KEY = new URLSearchParams(location.search).get("k") || "";
+const LS = "g2e_study_v1";
+let S = JSON.parse(localStorage.getItem(LS) || "null");   // the whole session state, kept across reloads
+let pending = JSON.parse(localStorage.getItem(LS + "_pending") || "[]");
+const LABELS = ["Not similar", "Somewhat similar", "Very similar"];
+const SHORT = ["Not", "Somewhat", "Very"];
+
+function save() { localStorage.setItem(LS, JSON.stringify(S)); localStorage.setItem(LS + "_pending", JSON.stringify(pending)); }
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+const img = (name) => `/img/${encodeURIComponent(name)}?t=${S.token}`;
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.detail || ("error " + r.status)); e.status = r.status; throw e; }
+  return j;
+}
+
+// ---------- sending ratings (never lost: kept until the server confirms) ----------
+let flushing = false;
+async function flush() {
+  if (flushing || !pending.length || !S) return;
+  flushing = true; $("#net").style.display = "block";
+  const batch = pending.slice(0, 50);
+  try {
+    await api("/api/rate", { token: S.token, events: batch });
+    pending = pending.slice(batch.length); save();
+  } catch (e) {
+    if (e.status === 401) { pending = []; save(); }
+    else setTimeout(() => { flushing = false; flush(); }, 4000);
+    if (e.status !== 401) return;
+  }
+  flushing = false; $("#net").style.display = pending.length ? "block" : "none";
+  if (pending.length) flush();
+}
+setInterval(flush, 8000);
+window.addEventListener("online", flush);
+
+// ---------- screens ----------
+function welcome(msg = "") {
+  app.replaceChildren();
+  if (S && S.token) {
+    app.append(el("h1", {}, "Welcome back, ", S.nick),
+      el("div", { class: "card" }, el("p", {}, "You can continue where you stopped.")),
+      el("div", { class: "row" },
+        el("button", { onclick: () => route() }, "Continue"),
+        el("button", { class: "ghost", onclick: () => { S = null; pending = []; save(); welcome(); } }, "I'm someone else")));
+    return;
+  }
+  const inp = el("input", { type: "text", placeholder: "Your nickname", maxlength: "40", autocomplete: "nickname" });
+  const err = el("div", { class: "err" }, msg);
+  const go = el("button", {}, "Start");
+  go.onclick = async () => {
+    go.disabled = true; err.textContent = "";
+    try {
+      const j = await api("/api/start", { key: KEY, nick: inp.value });
+      S = { token: j.token, rater: j.rater, nick: inp.value.trim(), phase: j.phase, intro: j.intro,
+            practice: j.practice, common: j.common, repeat: j.repeat, mins: j.block_minutes,
+            step: "intro", idx: 0, ans: {}, blocksDone: 0, block: null, repeatDone: !j.repeat.length };
+      save(); route();
+    } catch (e) { err.textContent = e.message; go.disabled = false; }
+  };
+  inp.onkeydown = (e) => { if (e.key === "Enter") go.click(); };
+  app.append(
+    el("h1", {}, "How similar is this place?"),
+    el("div", { class: "card" },
+      el("p", {}, "We are building a search engine that finds real places on Earth that look like scenes from video games."),
+      el("p", {}, "You will see a game screenshot and a real photo, and say how similar they look. It takes about 10 to 12 minutes, and you can stop at any time."),
+      el("p", { class: "mute" }, "We store only your nickname and your answers, for a university graduation project (KAU, CPCS498). No account needed.")),
+    el("p", {}, "Choose a nickname (it can be anything):"), inp, err, go);
+  if (!KEY) err.textContent = "This page needs the link you were sent (it contains a study key).";
+  inp.focus();
+}
+
+function scaleCard() {
+  return el("div", { class: "card" },
+    el("p", {}, el("span", { class: "tag s0" }, "0"), el("b", {}, "Not similar: "), "a different kind of place, or only the colours or the weather are alike."),
+    el("p", {}, el("span", { class: "tag s1" }, "1"), el("b", {}, "Somewhat similar: "), "the same kind of scene, but the layout or the mood clearly differ."),
+    el("p", {}, el("span", { class: "tag s2" }, "2"), el("b", {}, "Very similar: "), "the same kind of scene with a similar layout and mood. It could pass as a real-world version of the game scene."));
+}
+
+function intro() {
+  app.replaceChildren(el("h1", {}, S.phase === "ab" ? "Which set is more similar?" : "The scale"));
+  if (S.phase === "ab") {
+    app.append(el("div", { class: "card" },
+      el("p", {}, "You will see a game screenshot and two rows of three real photos, A and B."),
+      el("p", {}, "Pick the row whose photos look more like the game scene overall, or \"About the same\".")));
+  } else {
+    app.append(el("p", {}, "Compare the whole scene: what kind of place it is, its layout, and its mood. It does not have to be the exact same place."), scaleCard());
+    for (const ex of S.intro || []) {
+      app.append(el("div", { class: "card" },
+        el("div", { class: "ex" }, el("div", { class: "lbl" }, "Game"), el("div", { class: "lbl" }, "Real photo"),
+          el("img", { src: img(ex.query), alt: "game" }), el("img", { src: img(ex.photo), alt: "photo" })),
+        el("p", {}, el("span", { class: "tag s" + ex.rating }, ex.rating), LABELS[ex.rating], ex.note ? ": " + ex.note : "")));
+    }
+    app.append(el("p", { class: "mute" }, "Tip: tap an image to see it bigger. On a computer you can press ", el("kbd", {}, "0"), " ", el("kbd", {}, "1"), " ", el("kbd", {}, "2"), "."));
+  }
+  app.append(el("button", { onclick: () => { S.step = S.practice.length ? "practice" : "common"; S.idx = 0; save(); route(); } }, "Try a few examples"));
+}
+
+// ---------- the rating screen (used by practice, common, main and repeat parts) ----------
+let shownAt = 0, keyHandler = null;
+function rateScreen({ items, part, title, done, block, feedback }) {
+  if (S.idx >= items.length) return done();
+  const it = items[S.idx];
+  const total = items.length;
+  app.replaceChildren();
+  const bar = el("i"); bar.style.width = (100 * S.idx / total) + "%";
+  app.append(el("div", { class: "top" }, el("span", {}, title), el("div", { class: "bar" }, bar), el("span", {}, `${S.idx + 1}/${total}`)));
+  let loaded = 0;
+  const onload = () => { if (++loaded === 2) shownAt = performance.now(); };
+  const zoom = (src) => () => { $("#zoom img").src = src; $("#zoom").style.display = "flex"; };
+  const q = el("img", { id: "qimg", src: img(it.query), alt: "game screenshot" }); q.onload = onload; q.onclick = zoom(q.src);
+  const p = el("img", { id: "pimg", src: img(it.photo), alt: "real photo" }); p.onload = onload; p.onclick = zoom(p.src);
+  shownAt = performance.now();
+  app.append(el("div", { class: "lbl" }, "Game screenshot"), el("div", { class: "imgbox" }, q),
+             el("div", { class: "lbl" }, "Real photo"), el("div", { class: "imgbox" }, p));
+  const prevAns = S.ans[part + ":" + it.item];
+  const btns = [0, 1, 2].map(v => {
+    const b = el("button", { class: "s" + v + (prevAns === v ? " prev" : "") }, el("b", {}, v), SHORT[v]);
+    b.onclick = () => answer(v);
+    return b;
+  });
+  const undo = el("button", { class: "undo" }, "← back");
+  undo.disabled = S.idx === 0; undo.onclick = () => { S.idx--; save(); route(); };
+  app.append(el("div", { class: "scale" }, el("div", { class: "ask" }, "How similar is the real photo to the game scene?"),
+    el("div", { class: "row" }, ...btns), undo));
+  for (const n of items.slice(S.idx + 1, S.idx + 4)) { new Image().src = img(n.photo); new Image().src = img(n.query); }
+
+  function answer(v) {
+    const ms = Math.round(performance.now() - shownAt);
+    S.ans[part + ":" + it.item] = v;
+    pending.push({ item: it.item, part, rating: v, ms, pos: S.idx, block, cts: Date.now(), seq: pending.length });
+    save(); flush();
+    if (feedback && it.ref !== undefined) return showFeedback(it, v);
+    S.idx++; save(); route();
+  }
+  function showFeedback(it, v) {
+    btns.forEach(b => b.disabled = true); undo.disabled = true;
+    const box = el("div", { class: "card fb" },
+      el("p", {}, "You chose ", el("b", {}, `${v} (${LABELS[v]})`), ". Our answer: ", el("b", {}, `${it.ref} (${LABELS[it.ref]})`), "."),
+      it.note ? el("p", { class: "mute" }, it.note) : "",
+      el("button", { onclick: () => { S.idx++; save(); route(); } }, "Next"));
+    $(".scale").prepend(box);
+    keyHandler = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); S.idx++; save(); route(); } };
+  }
+  keyHandler = (e) => {
+    if ($("#zoom").style.display === "flex") return;
+    if (["0", "1", "2"].includes(e.key) && !btns[0].disabled) answer(+e.key);
+    else if ((e.key === "Backspace" || e.key === "u") && !undo.disabled) undo.click();
+  };
+}
+
+function abScreen({ items, block, done }) {
+  if (S.idx >= items.length) return done();
+  const it = items[S.idx];
+  const swap = ((S.rater + it.item).split("").reduce((a, c) => a + c.charCodeAt(0), 0) % 2) === 1;
+  const A = swap ? it.right : it.left, B = swap ? it.left : it.right;
+  app.replaceChildren();
+  const bar = el("i"); bar.style.width = (100 * S.idx / items.length) + "%";
+  app.append(el("div", { class: "top" }, el("span", {}, "Compare"), el("div", { class: "bar" }, bar), el("span", {}, `${S.idx + 1}/${items.length}`)));
+  const zoom = (src) => () => { $("#zoom img").src = src; $("#zoom").style.display = "flex"; };
+  const q = el("img", { id: "qimg", src: img(it.query), alt: "game screenshot" }); q.onclick = zoom(q.src);
+  const row = (names) => el("div", { class: "abrow" }, ...names.map(n => { const i = el("img", { src: img(n), alt: "" }); i.onclick = zoom(i.src); return i; }));
+  app.append(el("div", { class: "lbl" }, "Game screenshot"), el("div", { class: "imgbox" }, q),
+             el("div", { class: "lbl" }, "A"), row(A), el("div", { class: "lbl" }, "B"), row(B));
+  shownAt = performance.now();
+  const choose = (c) => {
+    const ms = Math.round(performance.now() - shownAt);
+    pending.push({ item: it.item, part: "main", choice: c, swap, ms, pos: S.idx, block, cts: Date.now() });
+    S.idx++; save(); flush(); route();
+  };
+  const undo = el("button", { class: "undo" }, "← back"); undo.disabled = S.idx === 0; undo.onclick = () => { S.idx--; save(); route(); };
+  app.append(el("div", { class: "scale" }, el("div", { class: "ask" }, "Which row looks more like the game scene?"),
+    el("div", { class: "row" }, el("button", { class: "s2", onclick: () => choose("A") }, el("b", {}, "A"), "more similar"),
+      el("button", { class: "s0", onclick: () => choose("same") }, el("b", {}, "≈"), "about the same"),
+      el("button", { class: "s2", onclick: () => choose("B") }, el("b", {}, "B"), "more similar")), undo));
+  keyHandler = (e) => { const m = { a: "A", b: "B", s: "same", "1": "A", "2": "B", "0": "same" }[e.key.toLowerCase()]; if (m) choose(m); };
+}
+
+async function nextBlock() {
+  app.replaceChildren(el("p", { class: "mute" }, "Loading…"));
+  try {
+    const j = await api("/api/next", { token: S.token });
+    if (!j.block) { S.step = "thanks"; save(); return route(); }
+    const already = new Set(j.already || []);
+    S.block = j.block;
+    S.idx = j.block.items.findIndex(x => !already.has(x.item));
+    if (S.idx < 0) S.idx = j.block.items.length;
+    S.step = "main"; save(); route();
+  } catch (e) {
+    if (e.status === 401) { S = null; save(); return welcome("Your session expired. Please start again."); }
+    app.replaceChildren(el("p", { class: "err" }, "Could not load: " + e.message), el("button", { onclick: nextBlock }, "Try again"));
+  }
+}
+
+function between() {
+  app.replaceChildren(
+    el("h1", {}, S.blocksDone === 1 ? "One place done, thank you!" : `${S.blocksDone} places done, thank you!`),
+    el("div", { class: "card" }, el("p", {}, `Each place takes about ${S.mins} minutes. Most people do 2 or 3.`),
+      el("p", { class: "mute" }, "Every extra place helps the study a lot.")),
+    el("div", { class: "row" },
+      el("button", { onclick: () => { S.step = "next"; save(); route(); } }, "Rate another place"),
+      el("button", { class: "ghost", onclick: () => { S.step = "thanks"; save(); route(); } }, "I'm done")));
+}
+
+function thanks() {
+  flush();
+  app.replaceChildren(el("h1", {}, "Thank you!"),
+    el("div", { class: "card" }, el("p", {}, "Your answers are saved. You can close this page."),
+      pending.length ? el("p", { class: "err" }, "A few answers are still being sent. Please keep the page open for a moment.") : ""),
+    el("p", { class: "mute" }, "Real photos: Wikimedia Commons contributors, under Creative Commons licences. Game screenshots belong to their publishers and are shown for academic research only."),
+    el("button", { class: "ghost", onclick: () => { S.step = "next"; save(); route(); } }, "Actually, rate one more place"));
+}
+
+function route() {
+  keyHandler = null;
+  if (!S || !S.token) return welcome();
+  switch (S.step) {
+    case "intro": return intro();
+    case "practice": return rateScreen({ items: S.practice, part: "practice", title: "Practice", feedback: true,
+      done: () => { S.step = S.common.length ? "common" : "next"; S.idx = 0; save(); route(); } });
+    case "common": return rateScreen({ items: S.common, part: "common", title: "Part 1",
+      done: () => { S.step = "next"; S.idx = 0; save(); route(); } });
+    case "next": return nextBlock();
+    case "main":
+      if (S.phase === "ab") return abScreen({ items: S.block.items, block: S.block.block, done: blockDone });
+      return rateScreen({ items: S.block.items, part: "main", title: "Place " + (S.blocksDone + 1), block: S.block.block, done: blockDone });
+    case "repeat": return rateScreen({ items: S.repeat, part: "repeat", title: "A few more",
+      done: () => { S.repeatDone = true; S.step = "between"; S.idx = 0; save(); route(); } });
+    case "between": return between();
+    case "thanks": return thanks();
+  }
+  welcome();
+}
+function blockDone() {
+  S.blocksDone++; S.block = null; S.idx = 0;
+  S.step = (!S.repeatDone && S.phase !== "ab") ? "repeat" : "between";
+  save(); flush(); route();
+}
+document.addEventListener("keydown", (e) => { if (keyHandler && !e.target.matches("input")) keyHandler(e); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#zoom").style.display = "none"; });
+flush();
+route();
+</script>
+</body>
+</html>
