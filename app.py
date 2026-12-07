@@ -58,6 +58,8 @@ ACTIVE = AB_BLOCKS if PHASE == "ab" else BLOCKS
 DOUBLE = set(STUDY.get("double", []))              # blocks that should get 2 independent raters
 COMMON = STUDY.get("common", [])
 PRACTICE = STUDY.get("practice", [])
+GAMER = {"gamer", "not_gamer", "not_sure"}          # answers to "Are you a gamer?" on the first page
+GAMER_LABEL = {"gamer": "gamer", "not_gamer": "not a gamer", "not_sure": "not sure"}
 ITEM_BLOCK = {it["item"]: b["block"] for b in list(BLOCKS.values()) + list(AB_BLOCKS.values()) for it in b["items"]}
 
 # ---------- state (rebuilt from the logs) ----------
@@ -78,7 +80,8 @@ def apply(e):
     t, r = e["t"], e.get("rater")
     if t == "start":
         raters[r] = {"nick": e["nick"], "token": e["token"], "started": e["ts"], "last": e["ts"], "blocks": [],
-                     "done": set(), "excluded": False, "n": 0, "ms": [], "common": {}, "ua": e.get("ua", "")}
+                     "done": set(), "excluded": False, "n": 0, "ms": [], "common": {}, "ua": e.get("ua", ""),
+                     "age": e.get("age", ""), "gamer": e.get("gamer", "")}   # raters from before 2026-12-08 have none
         tokens[e["token"]] = r
         return
     R = raters.get(r)
@@ -219,10 +222,20 @@ async def start(req: Request):
     nick = " ".join(str(d.get("nick", "")).split())[:40]
     if not nick:
         raise HTTPException(400, "Please type a nickname.")
+    try:
+        age = int(d.get("age"))
+    except (TypeError, ValueError):
+        age = None
+    if age is None or not 10 <= age <= 99:
+        raise HTTPException(400, "Please enter your age (a number from 10 to 99).")
+    gamer = str(d.get("gamer", ""))
+    if gamer not in GAMER:
+        raise HTTPException(400, "Please choose whether you are a gamer.")
     with LOCK:
         r = "r" + uuid.uuid4().hex[:8]
         tok = uuid.uuid4().hex
-        log({"t": "start", "rater": r, "nick": nick, "token": tok, "ua": req.headers.get("user-agent", "")[:200]})
+        log({"t": "start", "rater": r, "nick": nick, "age": age, "gamer": gamer, "token": tok,
+             "ua": req.headers.get("user-agent", "")[:200]})
     rng = random.Random(r)
     common = [{k: v for k, v in c.items() if k != "check"} for c in COMMON]   # the check answers stay here
     rng.shuffle(common)
@@ -341,14 +354,14 @@ def admin(key: str = ""):
     for b, s, t, d, busy in brows:
         cls = "ok" if d >= t else ("busy" if busy else "")
         h.append(f"<tr class='{cls}'><td>{b}</td><td>{s}</td><td>{t}</td><td>{d}</td><td>{busy}</td></tr>")
-    h.append("</table><h3>Raters</h3><table><tr><th>id</th><th>nickname</th><th>ratings</th><th>blocks done</th>"
+    h.append("</table><h3>Raters</h3><table><tr><th>id</th><th>nickname</th><th>age</th><th>gamer</th><th>ratings</th><th>blocks done</th>"
              "<th>median s</th><th>failed checks</th><th>r with others</th><th>flag</th><th>excluded</th><th></th></tr>")
     import html as _html
     for r, R, f in rrows:
         med = f"{f['median_ms'] / 1000:.1f}" if f["median_ms"] is not None else ""
         corr = f"{f['corr']:.2f}" if f["corr"] is not None else ""
         act = "include" if R["excluded"] else "exclude"
-        h.append(f"<tr class='{'flag' if f['flag'] else ''}'><td>{r}</td><td>{_html.escape(R['nick'])}</td>"
+        h.append(f"<tr class='{'flag' if f['flag'] else ''}'><td>{r}</td><td>{_html.escape(R['nick'])}</td><td>{R['age']}</td><td>{GAMER_LABEL.get(R['gamer'], '')}</td>"
                  f"<td>{R['n']}</td><td>{len(R['done'])}</td><td>{med}</td><td>{f['failed_checks']}</td>"
                  f"<td>{corr}</td><td>{'yes' if f['flag'] else ''}</td><td>{'yes' if R['excluded'] else ''}</td>"
                  f"<td><form method=post action='/admin/exclude?key={key}&rater={r}&on={int(not R['excluded'])}'>"
@@ -388,12 +401,12 @@ def raters_csv(key: str = ""):
     check_admin(key)
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["rater", "nick", "started", "last", "ratings", "blocks_done", "excluded", "failed_checks",
+    w.writerow(["rater", "nick", "age", "gamer", "started", "last", "ratings", "blocks_done", "excluded", "failed_checks",
                 "corr_with_others", "median_ms", "flag", "user_agent"])
     with LOCK:
         for r, R in raters.items():
             f = rater_flags(r)
-            w.writerow([r, R["nick"], round(R["started"]), round(R["last"]), R["n"], len(R["done"]),
+            w.writerow([r, R["nick"], R["age"], R["gamer"], round(R["started"]), round(R["last"]), R["n"], len(R["done"]),
                         int(R["excluded"]), f["failed_checks"], f["corr"], f["median_ms"], int(f["flag"]), R["ua"]])
     return PlainTextResponse(out.getvalue(), media_type="text/csv",
                              headers={"Content-Disposition": "attachment; filename=raters.csv"})

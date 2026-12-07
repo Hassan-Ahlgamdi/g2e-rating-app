@@ -14,7 +14,7 @@
   h1 { font-size:1.35rem; margin:.4em 0 .3em; } h2 { font-size:1.1rem; margin:.6em 0 .3em; }
   p { margin:.45em 0; } .mute { color:var(--mute); font-size:.9rem; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin:8px 0; }
-  input[type=text] { width:100%; font-size:1.05rem; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0c0e12; color:var(--ink); }
+  input[type=text], input[type=number], select { width:100%; box-sizing:border-box; font-size:1.05rem; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0c0e12; color:var(--ink); }
   button { font:inherit; cursor:pointer; border:0; border-radius:12px; padding:13px 16px; background:var(--acc); color:#fff; font-weight:600; }
   button.ghost { background:transparent; color:var(--mute); border:1px solid var(--line); font-weight:500; }
   button:disabled { opacity:.45; cursor:default; }
@@ -110,26 +110,36 @@ function welcome(msg = "") {
     return;
   }
   const inp = el("input", { type: "text", placeholder: "Your nickname", maxlength: "40", autocomplete: "nickname" });
+  const age = el("input", { type: "number", inputmode: "numeric", min: "10", max: "99", step: "1", placeholder: "Your age" });
+  const gamer = el("select", {}, el("option", { value: "" }, "Choose one"), el("option", { value: "gamer" }, "Gamer"),
+    el("option", { value: "not_gamer" }, "Not a gamer"), el("option", { value: "not_sure" }, "Not sure"));
   const err = el("div", { class: "err" }, msg);
   const go = el("button", {}, "Start");
   go.onclick = async () => {
-    go.disabled = true; err.textContent = "";
+    err.textContent = "";
+    const a = Number(age.value);
+    if (!inp.value.trim()) { err.textContent = "Please type a nickname."; return inp.focus(); }
+    if (!Number.isInteger(a) || a < 10 || a > 99) { err.textContent = "Please enter your age (a number from 10 to 99)."; return age.focus(); }
+    if (!gamer.value) { err.textContent = "Please choose whether you are a gamer."; return gamer.focus(); }
+    go.disabled = true;
     try {
-      const j = await api("/api/start", { key: KEY, nick: inp.value });
+      const j = await api("/api/start", { key: KEY, nick: inp.value, age: a, gamer: gamer.value });
       S = { token: j.token, rater: j.rater, nick: inp.value.trim(), phase: j.phase, intro: j.intro,
             practice: j.practice, common: j.common, repeat: j.repeat, mins: j.block_minutes,
             step: "intro", idx: 0, ans: {}, blocksDone: 0, block: null, repeatDone: !j.repeat.length };
       save(); route();
     } catch (e) { err.textContent = e.message; go.disabled = false; }
   };
-  inp.onkeydown = (e) => { if (e.key === "Enter") go.click(); };
+  inp.onkeydown = age.onkeydown = (e) => { if (e.key === "Enter") go.click(); };
   app.append(
     el("h1", {}, "How similar is this place?"),
     el("div", { class: "card" },
       el("p", {}, "We are building a search engine that finds real places on Earth that look like scenes from video games."),
       el("p", {}, "You will see a game screenshot and a real photo, and say how similar they look. It takes about 10 to 12 minutes, and you can stop at any time."),
-      el("p", { class: "mute" }, "We store only your nickname and your answers, for a university graduation project (KAU, CPCS498). No account needed.")),
-    el("p", {}, "Choose a nickname (it can be anything):"), inp, err, go);
+      el("p", { class: "mute" }, "We store only your nickname, your age, whether you are a gamer, and your answers, for a university graduation project (KAU, CPCS498). No account needed.")),
+    el("p", {}, "Choose a nickname (it can be anything):"), inp,
+    el("p", {}, "What is your age?"), age,
+    el("p", {}, "Are you a gamer?"), gamer, err, go);
   if (!KEY) err.textContent = "This page needs the link you were sent (it contains a study key).";
   inp.focus();
 }
