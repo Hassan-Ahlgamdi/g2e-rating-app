@@ -156,8 +156,10 @@ function intro() {
         el("p", {}, el("span", { class: "tag s" + ex.rating }, ex.rating), LABELS[ex.rating], ex.note ? ": " + ex.note : "")));
     }
     app.append(el("p", { class: "mute" }, "Tip: tap an image to see it bigger. On a computer you can press ", el("kbd", {}, "0"), " ", el("kbd", {}, "1"), " ", el("kbd", {}, "2"), "."));
+    if (S.practice.length)
+      app.append(el("div", { class: "card" }, el("p", {}, `First come ${S.practice.length} practice photos: after each one we show our answer. The real questions start right after them, on the next screen.`)));
   }
-  app.append(el("button", { onclick: () => { S.step = S.practice.length ? "practice" : "common"; S.idx = 0; save(); route(); } }, "Try a few examples"));
+  app.append(el("button", { onclick: () => { S.step = S.practice.length ? "practice" : "common"; S.idx = 0; save(); route(); } }, S.practice.length ? "Start with the practice" : "Start"));
 }
 
 // ---------- the rating screen (used by practice, common, main and repeat parts) ----------
